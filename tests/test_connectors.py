@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.connectors.crm import sync_crm_bidirectional
+from app.connectors.crm import refresh_crm_oauth_token, sync_crm_bidirectional
 from app.connectors.fixtures import build_synthetic_provider_transport
 from app.connectors.google_ads import fetch_google_ads_campaigns, refresh_google_oauth_token
 from app.connectors.meta_ads import exchange_meta_long_lived_token, fetch_meta_insights
@@ -13,7 +13,7 @@ from app.crypto import decrypt_token, encrypt_token
 from app.enrichment import deterministic_score_lead, enrich_and_score_lead
 from app.http_client import PermanentApiError, request_with_retry
 from app.models import ConnectorConnection, CrmRecordState, OAuthToken
-from app.security import reset_auth_rate_limit
+from app.security import create_oauth_state, reset_auth_rate_limit, verify_oauth_state
 from app.sync_service import run_connector_sync, seed_demo_connections
 from app.warehouse_client import push_metrics_to_warehouse
 
@@ -132,4 +132,50 @@ def test_end_to_end_sync_with_warehouse_mock(db_session, monkeypatch):
     assert res["status"] == "success"
     assert res["records_pushed_warehouse"] == 2
     assert wh_calls == ["/api/etl/json"]
+    get_settings.cache_clear()
+
+
+def test_crm_oauth_refresh_rotation_and_state_validation():
+    transport = build_synthetic_provider_transport()
+    hs = refresh_crm_oauth_token("hubspot", "old-hs-ref", client_id="hc", client_secret="hs", transport=transport)
+    assert hs["access_token"] == "syn-hubspot-refreshed"
+    assert hs["refresh_token"] == "syn-hubspot-refresh-rotated"
+
+    pd = refresh_crm_oauth_token("pipedrive", "old-pd-ref", client_id="pc", client_secret="ps", transport=transport)
+    assert pd["access_token"] == "syn-pipedrive-refreshed"
+    assert pd["refresh_token"] == "syn-pipedrive-refresh-rotated"
+
+    state = create_oauth_state("hubspot", "northstar")
+    prov, ws = verify_oauth_state(state, "hubspot")
+    assert (prov, ws) == ("hubspot", "northstar")
+    with pytest.raises(ValueError):
+        verify_oauth_state(state, "pipedrive")
+
+
+def test_meta_pagination_url_validation():
+    def bad_paging(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [], "paging": {"next": "https://evil.example/steal-token"}})
+
+    with pytest.raises(ValueError, match="Invalid Meta pagination URL host"):
+        fetch_meta_insights("act_1", "tok", date_from="2026-12-01", date_to="2026-12-07", workspace_slug="aperture", transport=httpx.MockTransport(bad_paging))
+
+
+def test_llm_enrichment_mock_and_deterministic_fallback(db_session, monkeypatch):
+    monkeypatch.setenv("LLM_API_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("LLM_API_KEY", "mock-local-key")
+    get_settings.cache_clear()
+
+    def good_llm(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"industry": "B2B SaaS & Analytics"}'}}]})
+
+    res_ok = enrich_and_score_lead(db_session, "northstar", {"external_contact_id": "llm-c1", "company_name": "Acme", "email": "vp@acme.io", "job_title": "VP", "employees": 100}, transport=httpx.MockTransport(good_llm))
+    assert res_ok["enrichment_method"] == "llm_assisted"
+    assert res_ok["industry"] == "B2B SaaS & Analytics"
+
+    def bad_llm(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": "not-json"}}]})
+
+    res_fallback = enrich_and_score_lead(db_session, "northstar", {"external_contact_id": "llm-c2", "company_name": "MedCore Clinic", "email": "head@medcore.io", "job_title": "Head of Growth", "employees": 60}, transport=httpx.MockTransport(bad_llm))
+    assert res_fallback["enrichment_method"] == "deterministic"
+    assert res_fallback["industry"] == "Healthcare"
     get_settings.cache_clear()

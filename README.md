@@ -1,8 +1,8 @@
 # MarTech API Connectors & CRM Automation
 
-Reusable advertising API connectors (Google Ads v18, Meta Marketing API v21.0), bidirectional CRM synchronization (HubSpot v3, Pipedrive v1), and deterministic/LLM-assisted B2B lead enrichment integrated with `marketing-data-warehouse`.
+Reusable advertising API connectors (Google Ads `v26`, Meta Marketing API `v27.0`), bidirectional CRM synchronization (HubSpot `v3`, Pipedrive `v1`), and deterministic/LLM-assisted B2B lead enrichment integrated with `marketing-data-warehouse`.
 
-> Demonstration runs use `synthetic_mock` HTTPX `MockTransport` fixtures. Live external account verification requires real OAuth2 credentials and authorized ad/CRM accounts.
+> Demonstration runs use `synthetic_mock` HTTPX `MockTransport` fixtures. Live external account verification requires real OAuth2 credentials and authorized ad/CRM accounts. No local LLM inference endpoint was active during verification; LLM enrichment was verified via mock `/chat/completions` responses with deterministic fallback.
 
 ![Connectors Admin Dashboard](docs/screenshots/connectors-admin.png)
 

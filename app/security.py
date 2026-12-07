@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import secrets
 import time
 from collections import defaultdict
@@ -71,3 +73,29 @@ def require_admin(
         )
 
     return credentials.username
+
+
+def create_oauth_state(provider: str, workspace_slug: str) -> str:
+    key = (get_settings().token_encryption_key or get_settings().admin_password or "dev-state").encode("utf-8")
+    nonce = secrets.token_hex(8)
+    ts = str(int(time.time()))
+    payload = f"{provider}:{workspace_slug}:{ts}:{nonce}"
+    sig = hmac.new(key, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+    return f"{payload}:{sig}"
+
+
+def verify_oauth_state(state: str, expected_provider: str, max_age_seconds: int = 600) -> tuple[str, str]:
+    key = (get_settings().token_encryption_key or get_settings().admin_password or "dev-state").encode("utf-8")
+    parts = state.split(":")
+    if len(parts) != 5:
+        raise ValueError("Malformed OAuth state")
+    provider, workspace_slug, ts_str, nonce, sig = parts
+    if provider != expected_provider:
+        raise ValueError("OAuth state provider mismatch")
+    payload = f"{provider}:{workspace_slug}:{ts_str}:{nonce}"
+    expected_sig = hmac.new(key, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+    if not secrets.compare_digest(sig, expected_sig):
+        raise ValueError("Invalid OAuth state signature")
+    if time.time() - int(ts_str) > max_age_seconds:
+        raise ValueError("Expired OAuth state")
+    return provider, workspace_slug

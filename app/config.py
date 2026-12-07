@@ -20,11 +20,11 @@ class Settings(BaseSettings):
     google_ads_client_id: str = ""
     google_ads_client_secret: str = ""
     google_ads_developer_token: str = ""
-    google_ads_api_version: str = "v18"
+    google_ads_api_version: str = "v26"
 
     meta_app_id: str = ""
     meta_app_secret: str = ""
-    meta_api_version: str = "v21.0"
+    meta_api_version: str = "v27.0"
 
     hubspot_client_id: str = ""
     hubspot_client_secret: str = ""

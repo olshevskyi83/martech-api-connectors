@@ -1,14 +1,75 @@
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.http_client import request_with_retry
 from app.models import CrmRecordState
+
+
+def build_crm_authorize_url(provider: str, redirect_uri: str, state: str) -> str:
+    settings = get_settings()
+    if provider == "hubspot":
+        params = urlencode({
+            "client_id": settings.hubspot_client_id,
+            "redirect_uri": redirect_uri,
+            "scope": "crm.objects.contacts.read crm.objects.contacts.write crm.objects.deals.read crm.objects.deals.write",
+            "state": state,
+        })
+        return f"https://app.hubspot.com/oauth/authorize?{params}"
+    params = urlencode({
+        "client_id": settings.pipedrive_client_id,
+        "redirect_uri": redirect_uri,
+        "state": state,
+    })
+    return f"https://oauth.pipedrive.com/oauth/authorize?{params}"
+
+
+def refresh_crm_oauth_token(
+    provider: str,
+    refresh_token: str,
+    *,
+    client_id: str | None = None,
+    client_secret: str | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
+    settings = get_settings()
+    if provider == "hubspot":
+        url = "https://api.hubapi.com/oauth/v1/token"
+        cid = client_id or settings.hubspot_client_id
+        csec = client_secret or settings.hubspot_client_secret
+    elif provider == "pipedrive":
+        url = "https://oauth.pipedrive.com/oauth/token"
+        cid = client_id or settings.pipedrive_client_id
+        csec = client_secret or settings.pipedrive_client_secret
+    else:
+        raise ValueError(f"Unsupported CRM provider for OAuth refresh: {provider}")
+
+    resp, _ = request_with_retry(
+        "POST",
+        url,
+        data={
+            "grant_type": "refresh_token",
+            "client_id": cid,
+            "client_secret": csec,
+            "refresh_token": refresh_token,
+        },
+        transport=transport,
+    )
+    data = resp.json()
+    expires_in = int(data.get("expires_in", 1800))
+    return {
+        "access_token": data["access_token"],
+        "refresh_token": data.get("refresh_token", refresh_token),
+        "expires_at": datetime.now(timezone.utc) + timedelta(seconds=expires_in),
+        "token_type": data.get("token_type", "Bearer"),
+    }
 
 DEFAULT_FIELD_MAPS = {
     "hubspot": {

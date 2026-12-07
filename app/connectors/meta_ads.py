@@ -103,6 +103,9 @@ def fetch_meta_insights(
                 }
             )
 
-        next_url = body.get("paging", {}).get("next")
+        raw_next = body.get("paging", {}).get("next")
+        if raw_next and not str(raw_next).startswith("https://graph.facebook.com/"):
+            raise ValueError("Invalid Meta pagination URL host")
+        next_url = raw_next
 
     return records, total_retries

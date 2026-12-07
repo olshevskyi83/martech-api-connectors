@@ -15,7 +15,8 @@ from app.db import SessionLocal, check_db_health, get_db
 from app.enrichment import enrich_and_score_lead
 from app.logging_config import get_logger, setup_logging
 from app.models import ConnectorConnection, CrmRecordState, LeadScoreRecord, SyncExecution
-from app.security import require_admin
+from app.security import create_oauth_state, require_admin, verify_oauth_state
+from app.connectors.crm import build_crm_authorize_url
 from app.sync_service import run_connector_sync, seed_demo_connections
 
 scheduler = BackgroundScheduler(timezone="UTC")
@@ -133,6 +134,23 @@ def sync_one(connection_id: int, redirect: bool = False, _: str = Depends(requir
 def enrich_lead_endpoint(payload: dict[str, Any], _: str = Depends(require_admin), db: Session = Depends(get_db)):
     ws = str(payload.get("workspace_slug", "northstar"))
     return enrich_and_score_lead(db, ws, payload)
+
+
+@app.get("/api/oauth/{provider}/authorize")
+def oauth_authorize(provider: str, workspace_slug: str = "northstar", redirect_uri: str = "http://127.0.0.1:3006/api/oauth/callback", _: str = Depends(require_admin)):
+    if provider not in ("hubspot", "pipedrive"):
+        raise HTTPException(status_code=400, detail="Unsupported OAuth authorize provider")
+    state = create_oauth_state(provider, workspace_slug)
+    return {"authorize_url": build_crm_authorize_url(provider, redirect_uri, state), "state": state}
+
+
+@app.get("/api/oauth/{provider}/callback")
+def oauth_callback(provider: str, code: str, state: str, _: str = Depends(require_admin)):
+    try:
+        prov, ws = verify_oauth_state(state, provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "state_verified", "provider": prov, "workspace_slug": ws, "code_received": bool(code)}
 
 
 @app.get("/api/executions")

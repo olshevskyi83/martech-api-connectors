@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.crm import sync_crm_bidirectional
+from app.connectors.crm import refresh_crm_oauth_token, sync_crm_bidirectional
 from app.connectors.fixtures import build_synthetic_provider_transport
 from app.connectors.google_ads import fetch_google_ads_campaigns, refresh_google_oauth_token
 from app.connectors.meta_ads import exchange_meta_long_lived_token, fetch_meta_insights
@@ -16,7 +16,7 @@ from app.enrichment import enrich_and_score_lead
 from app.http_client import ApiError
 from app.logging_config import get_logger
 from app.models import ConnectorConnection, CrmRecordState, OAuthToken, SyncCheckpoint, SyncExecution
-from app.warehouse_client import push_metrics_to_warehouse
+from app.warehouse_client import push_crm_to_warehouse, push_metrics_to_warehouse
 
 
 def seed_demo_connections(db: Session) -> dict[str, Any]:
@@ -105,6 +105,13 @@ def run_connector_sync(
                 access_token = exchanged["access_token"]
                 token_row.encrypted_access_token = encrypt_token(access_token)
                 token_row.expires_at = exchanged["expires_at"]
+            elif connection.provider in ("hubspot", "pipedrive") and refresh_token:
+                refreshed = refresh_crm_oauth_token(connection.provider, refresh_token, transport=transport)
+                access_token = refreshed["access_token"]
+                token_row.encrypted_access_token = encrypt_token(access_token)
+                if refreshed.get("refresh_token"):
+                    token_row.encrypted_refresh_token = encrypt_token(refreshed["refresh_token"])
+                token_row.expires_at = refreshed["expires_at"]
 
         fetched_count = 0
         pushed_warehouse = 0
@@ -172,6 +179,43 @@ def run_connector_sync(
                         "employees": 80,
                     },
                 )
+
+            # Push normalized CRM contacts & deals to marketing-data-warehouse /api/etl/crm
+            all_crm = db.scalars(
+                select(CrmRecordState).where(
+                    CrmRecordState.provider == connection.provider,
+                    CrmRecordState.workspace_slug == connection.workspace_slug,
+                )
+            ).all()
+            crm_contacts_payload = [
+                {
+                    "workspace_slug": r.workspace_slug,
+                    "external_contact_id": r.external_id,
+                    "lead_source_code": (r.lead_source or "paid_search").lower(),
+                    "attribution_campaign_name": r.attribution_tag or None,
+                    "lifecycle_stage": r.stage_or_status or "lead",
+                    "created_date": r.provider_updated_at.date().isoformat(),
+                }
+                for r in all_crm if r.entity_type == "contact"
+            ]
+            crm_deals_payload = [
+                {
+                    "workspace_slug": r.workspace_slug,
+                    "external_deal_id": r.external_id,
+                    "external_contact_id": crm_contacts_payload[0]["external_contact_id"] if crm_contacts_payload else r.external_id,
+                    "stage": "closed_won" if r.stage_or_status.lower() in ("closedwon", "won", "closed_won") else r.stage_or_status.lower(),
+                    "amount": float(r.amount),
+                    "closed_date": r.provider_updated_at.date().isoformat(),
+                }
+                for r in all_crm if r.entity_type == "deal"
+            ]
+            if crm_contacts_payload or crm_deals_payload:
+                wh_crm_res = push_crm_to_warehouse(
+                    {"contacts": crm_contacts_payload, "deals": crm_deals_payload},
+                    transport=warehouse_transport,
+                )
+                pushed_warehouse += wh_crm_res.get("records_pushed", 0)
+                retries += wh_crm_res.get("retries", 0)
 
         if checkpoint:
             checkpoint.last_cursor = date_to

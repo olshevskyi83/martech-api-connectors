@@ -88,9 +88,15 @@ def build_synthetic_provider_transport(*, simulate_rate_limit_once: bool = False
                             "action_values": [{"action_type": "purchase", "value": "1160.00"}],
                         }
                     ],
-                    "paging": {"next": "https://graph.facebook.com/v21.0/act_999/insights?after=cursor-2"},
+                    "paging": {"next": "https://graph.facebook.com/v27.0/act_999/insights?after=cursor-2"},
                 },
             )
+
+        # HubSpot & Pipedrive OAuth2 token refresh
+        if "api.hubapi.com/oauth/v1/token" in url:
+            return httpx.Response(200, json={"access_token": "syn-hubspot-refreshed", "refresh_token": "syn-hubspot-refresh-rotated", "expires_in": 1800, "token_type": "Bearer"})
+        if "oauth.pipedrive.com/oauth/token" in url:
+            return httpx.Response(200, json={"access_token": "syn-pipedrive-refreshed", "refresh_token": "syn-pipedrive-refresh-rotated", "expires_in": 3600, "token_type": "Bearer"})
 
         # HubSpot CRM objects + PATCH
         if "api.hubapi.com/crm/v3/objects/contacts" in url:
