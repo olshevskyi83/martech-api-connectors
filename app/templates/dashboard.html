@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MarTech API Connectors &amp; CRM Automation</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #ffffff; --navy: #0f172a; --teal: #0d9488; --border: #e2e8f0; --muted: #64748b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--navy); }
+    header { background: var(--navy); color: #fff; padding: 18px 28px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    header h1 { margin: 0; font-size: 20px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge-ok { background: #ccfbf1; color: #0f766e; }
+    .badge-warn { background: #fef3c7; color: #92400e; }
+    .badge-err { background: #fee2e2; color: #b91c1c; }
+    main { max-width: 1280px; margin: 0 auto; padding: 24px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 20px; }
+    .card h2 { margin: 0 0 12px; font-size: 16px; }
+    .two-col { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+    button { background: var(--teal); color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #334155; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; text-transform: uppercase; color: var(--muted); background: #f8fafc; }
+    .table-wrap { overflow-x: auto; }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>MarTech API Connectors &amp; CRM Automation</h1>
+      <div class="muted" style="color:#94a3b8">v{{ version }} ({{ git_commit }}) · Warehouse Target: {{ warehouse_url }}</div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <span class="badge {{ 'badge-ok' if db_ok else 'badge-err' }}">PostgreSQL: {{ 'Connected' if db_ok else 'Disconnected' }}</span>
+      <span class="badge badge-ok">Connections: {{ connections|length }}</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="card">
+      <h2>Manual Synchronization Controls</h2>
+      <div class="actions">
+        <form action="/api/fixtures/seed?redirect=true" method="post"><button type="submit" class="secondary">Initialize Synthetic Fixtures</button></form>
+        <form action="/api/sync/all?redirect=true" method="post"><button type="submit">Sync All Providers &amp; Push to Warehouse</button></form>
+      </div>
+      <div class="muted">Synthetic mock mode simulates Google Ads v18, Meta Marketing API v21.0, HubSpot CRM v3, and Pipedrive v1 without live paid accounts.</div>
+    </div>
+
+    <div class="card">
+      <h2>Provider Connections</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Provider</th><th>Workspace</th><th>Account</th><th>Mode</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            {% for c in connections %}
+            <tr>
+              <td><strong>{{ c.provider }}</strong></td>
+              <td>{{ c.workspace_slug }}</td>
+              <td>{{ c.account_name }} <code>({{ c.external_account_id }})</code></td>
+              <td><span class="badge badge-warn">{{ c.mode }}</span></td>
+              <td><span class="badge badge-ok">{{ c.status }}</span></td>
+              <td><form action="/api/sync/{{ c.id }}?redirect=true" method="post"><button type="submit">Sync Now</button></form></td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="muted">No provider connections configured. Click "Initialize Synthetic Fixtures".</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h2>Synchronization History</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Execution</th><th>Provider</th><th>Status</th><th>Fetched / WH / CRM</th></tr></thead>
+            <tbody>
+              {% for e in executions %}
+              <tr>
+                <td><code>{{ e.execution_id }}</code></td>
+                <td>{{ e.provider }} ({{ e.workspace_slug }})</td>
+                <td><span class="badge {{ 'badge-ok' if e.status == 'success' else 'badge-err' }}">{{ e.status }}</span></td>
+                <td>{{ e.records_fetched }} / {{ e.records_pushed_warehouse }} / {{ e.records_crm_synced }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="muted">No sync executions yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>B2B Lead Scoring &amp; Routing</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Company</th><th>Industry</th><th>Score</th><th>Priority / Queue</th></tr></thead>
+            <tbody>
+              {% for l in leads %}
+              <tr>
+                <td><strong>{{ l.normalized_company }}</strong></td>
+                <td>{{ l.industry }}</td>
+                <td>{{ l.score }}</td>
+                <td><span class="badge {{ 'badge-ok' if l.priority == 'hot' else 'badge-warn' }}">{{ l.priority }}</span> → <code>{{ l.routed_queue }}</code></td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="muted">No scored leads yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>CRM Synchronization State (Bidirectional &amp; Loop-Safe)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Provider</th><th>Workspace</th><th>Entity</th><th>Name / Email</th><th>Stage</th><th>Attribution Tag</th><th>Origin</th></tr></thead>
+          <tbody>
+            {% for r in crm_records %}
+            <tr>
+              <td>{{ r.provider }}</td>
+              <td>{{ r.workspace_slug }}</td>
+              <td>{{ r.entity_type }}</td>
+              <td>{{ r.email_or_name }}</td>
+              <td>{{ r.stage_or_status }}</td>
+              <td>{{ r.attribution_tag }}</td>
+              <td><span class="badge badge-ok">{{ r.sync_origin }} ({{ r.conflict_status }})</span></td>
+            </tr>
+            {% else %}
+            <tr><td colspan="7" class="muted">No CRM records synced yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

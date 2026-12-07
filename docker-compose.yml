@@ -1,0 +1,72 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-connectors}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-connectors_local}
+      POSTGRES_DB: ${POSTGRES_DB:-connectors}
+    volumes:
+      - connectors_data:/var/lib/postgresql/data
+    networks:
+      - connectors_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-connectors} -d ${POSTGRES_DB:-connectors}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-3006}:3006"
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-connectors}:${POSTGRES_PASSWORD:-connectors_local}@db:5432/${POSTGRES_DB:-connectors}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+      WAREHOUSE_URL: ${WAREHOUSE_URL:-http://host.docker.internal:3005}
+      WAREHOUSE_ADMIN_USERNAME: ${WAREHOUSE_ADMIN_USERNAME:-}
+      WAREHOUSE_ADMIN_PASSWORD: ${WAREHOUSE_ADMIN_PASSWORD:-}
+      GOOGLE_ADS_CLIENT_ID: ${GOOGLE_ADS_CLIENT_ID:-}
+      GOOGLE_ADS_CLIENT_SECRET: ${GOOGLE_ADS_CLIENT_SECRET:-}
+      GOOGLE_ADS_DEVELOPER_TOKEN: ${GOOGLE_ADS_DEVELOPER_TOKEN:-}
+      GOOGLE_ADS_API_VERSION: ${GOOGLE_ADS_API_VERSION:-v18}
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_API_VERSION: ${META_API_VERSION:-v21.0}
+      HUBSPOT_CLIENT_ID: ${HUBSPOT_CLIENT_ID:-}
+      HUBSPOT_CLIENT_SECRET: ${HUBSPOT_CLIENT_SECRET:-}
+      PIPEDRIVE_CLIENT_ID: ${PIPEDRIVE_CLIENT_ID:-}
+      PIPEDRIVE_CLIENT_SECRET: ${PIPEDRIVE_CLIENT_SECRET:-}
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      SYNC_SCHEDULE_MINUTES: ${SYNC_SCHEDULE_MINUTES:-60}
+      LOG_DIR: /app/logs
+      APP_VERSION: ${APP_VERSION:-1.0.0}
+    volumes:
+      - ./logs:/app/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - connectors_net
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3006/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  connectors_data:
+
+networks:
+  connectors_net:
+    driver: bridge
